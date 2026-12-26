@@ -270,6 +270,8 @@ grant select on table public.profiles, public.task_events to authenticated;
 grant select, insert, update, delete on table public.tasks to authenticated;
 grant select, insert on table public.comments to authenticated;
 grant select, update on table public.settings to authenticated;
+-- 仅本机初始化脚本使用的高权限角色需要写入权限；anon / authenticated 不获得这些额外权限。
+grant all on table public.profiles, public.tasks, public.comments, public.task_events, public.settings to service_role;
 revoke all on function public.record_task_event() from public;
 revoke all on function public.record_comment_event() from public;
 
