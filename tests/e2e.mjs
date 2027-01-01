@@ -91,6 +91,14 @@ try {
   await page.locator("#budget").fill("5");
   await page.getByRole("button", { name: "保存设置", exact: true }).click();
   await expect(page.locator(".budget-chip strong")).toHaveText("5");
+  await page.getByRole("button", { name: "工作空间设置" }).click();
+  await page.locator("#owner-current-password").fill("local-ui-check");
+  await page.locator("#owner-new-password").fill("new-owner-password-123");
+  await page.locator("#owner-confirm-password").fill("new-owner-password-123");
+  await page.getByRole("button", { name: "验证并轮换密码" }).click();
+  await expect(page.getByText("owner 密码已轮换，其他登录会话已注销。请妥善保存新密码。")).toBeVisible();
+  await closeDialog(page);
+  checks.push("owner 密码轮换入口、当前密码校验和测试模式轮换反馈");
   await createTask(page, { title: "验收-Owner任务", cost: "5" });
   await createTask(page, { title: "验收-拖动任务", priority: "低优先级", cost: "1", due: "" });
   await closeToast(page);
@@ -100,7 +108,7 @@ try {
   await page.getByLabel("按状态筛选").selectOption("done");
   await expect(page.locator(".board-column")).toHaveCount(1);
   await page.getByLabel("按状态筛选").selectOption("all");
-  await page.getByLabel("按发布人筛选").selectOption({ label: "member" });
+  await page.getByLabel("按发布人筛选").selectOption({ label: "master" });
   await expect(page.getByText("验收-Owner任务", { exact: true })).toHaveCount(0);
   await page.getByLabel("按发布人筛选").selectOption("all");
   await page.getByLabel("任务排序").selectOption("due");
@@ -109,26 +117,29 @@ try {
   checks.push("owner 登录、修改预算、发布任务、四列桌面看板、关键词/状态/发布人筛选与排序");
 
   await logout(page);
-  await login(page, "member");
+  await login(page, "master");
   await expect(page.getByRole("button", { name: "工作空间设置" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "检查任务板" })).toHaveCount(0);
-  await createTask(page, { title: "验收-Member任务", priority: "中优先级", cost: "4" });
-  await openTask(page, "验收-Member任务");
+  await createTask(page, { title: "验收-Master任务", priority: "中优先级", cost: "4" });
+  await openTask(page, "验收-Master任务");
   await page.getByRole("button", { name: "编辑任务", exact: true }).click();
-  await page.locator("#task-title").fill("验收-Member任务-已编辑");
+  await page.locator("#task-title").fill("验收-Master任务-已编辑");
   await page.getByRole("button", { name: "保存修改", exact: true }).click();
-  await expect(page.getByRole("dialog").getByRole("heading", { name: "验收-Member任务-已编辑" })).toBeVisible();
-  await page.getByLabel("评论内容").fill("member 的评论已实际保存。");
+  await expect(page.getByRole("dialog").getByRole("heading", { name: "验收-Master任务-已编辑" })).toBeVisible();
+  await page.getByLabel("评论内容").fill("master 的评论已实际保存。");
   await page.getByRole("button", { name: "发送", exact: true }).click();
-  await expect(page.getByText("member 的评论已实际保存。")).toBeVisible();
+  await expect(page.getByText("master 的评论已实际保存。")).toBeVisible();
   await closeDialog(page);
   await openTask(page, "验收-Owner任务");
   await expect(page.getByRole("button", { name: "编辑任务", exact: true })).toHaveCount(0);
   await expect(page.locator("#execution-status")).toHaveCount(0);
+  await page.getByLabel("调整任务优先级").selectOption("medium");
+  await expect(page.locator(".detail-meta .priority")).toHaveText("中优先级");
+  await closeToast(page);
   await closeDialog(page);
   await page.reload({ waitUntil: "networkidle" });
-  await expect(page.getByRole("button", { name: "查看任务：验收-Member任务-已编辑", exact: true })).toBeVisible();
-  checks.push("member 发布、编辑自己任务、评论、刷新持久化；无预算和 agent 设置权限");
+  await expect(page.getByRole("button", { name: "查看任务：验收-Master任务-已编辑", exact: true })).toBeVisible();
+  checks.push("master 发布、编辑自己任务、评论、调整他人任务优先级、刷新持久化；无预算和 agent 设置权限");
 
   await logout(page);
   await login(page, "agent");
@@ -150,7 +161,7 @@ try {
   await expect(page.locator(".column-done").getByText("验收-Owner任务", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "检查任务板" }).click();
-  await expect(page.getByRole("dialog").getByRole("heading", { name: "验收-Member任务-已编辑" })).toBeVisible();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: "验收-Master任务-已编辑" })).toBeVisible();
   await page.locator("#execution-status").selectOption("blocked");
   await page.getByRole("button", { name: "保存执行结果" }).click();
   await expect(page.getByText("请写明缺少的资料、权限或决定。")).toBeVisible();
@@ -159,8 +170,8 @@ try {
   await expect(page.locator(".status-pill")).toHaveText("受阻");
   await closeDialog(page);
   await page.reload({ waitUntil: "networkidle" });
-  await expect(page.locator(".column-blocked").getByText("验收-Member任务-已编辑", { exact: true })).toBeVisible();
-  checks.push("agent 按预算选择并认领 owner/member 任务；完成结果、进度、受阻原因与刷新持久化");
+  await expect(page.locator(".column-blocked").getByText("验收-Master任务-已编辑", { exact: true })).toBeVisible();
+  checks.push("agent 按预算选择并认领 owner/master 任务；完成结果、进度、受阻原因与刷新持久化");
 
   await logout(page);
   await login(page, "owner");
@@ -195,14 +206,33 @@ try {
   await expect(page.locator(".column-pending").getByText("验收-拖动任务", { exact: true })).toHaveCount(0);
   await page.evaluate(() => { window.__failTaskSave = false; });
   checks.push("模拟保存失败后提示并回滚，不假装成功");
+  await closeToast(page);
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeEnabled();
+
+  await logout(page);
+  await login(page, "agent");
+  await page.getByRole("button", { name: "网站安全控制" }).click();
+  await expect(page.locator("#owner-current-password")).toHaveCount(0);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "禁用网站", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "网站已禁用", exact: true })).toBeVisible();
+  await expect(page.locator(".task-card")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "恢复网站", exact: true })).toHaveCount(0);
+  await logout(page);
+  await login(page, "owner");
+  await expect(page.locator(".owner-disabled-banner")).toBeVisible();
+  await page.locator(".owner-disabled-banner").getByRole("button", { name: "恢复网站", exact: true }).click();
+  await expect(page.locator(".owner-disabled-banner")).toHaveCount(0);
+  await expect(page.locator(".board-column")).toHaveCount(4);
+  checks.push("agent 一键禁用、无密码轮换或恢复入口；owner 实际恢复网站并保留任务");
   await context.close();
 
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "zh-CN" });
   const phone = await mobile.newPage();
   watch(phone, "mobile");
   await phone.goto(baseURL, { waitUntil: "networkidle" });
-  await login(phone, "member");
-  await createTask(phone, { title: "手机端-Member任务", cost: "1" });
+  await login(phone, "master");
+  await createTask(phone, { title: "手机端-Master任务", cost: "1" });
   await closeToast(phone);
   const noOverflow = await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   if (!noOverflow) throw new Error("手机看板出现整页横向滚动");
@@ -210,7 +240,7 @@ try {
   await logout(phone);
   await login(phone, "agent");
   await phone.getByRole("button", { name: "检查任务板" }).click();
-  await expect(phone.getByRole("dialog").getByRole("heading", { name: "手机端-Member任务" })).toBeVisible();
+  await expect(phone.getByRole("dialog").getByRole("heading", { name: "手机端-Master任务" })).toBeVisible();
   await phone.locator("#execution-status").selectOption("blocked");
   await phone.locator("#execution-blocked").fill("手机端验收：模拟等待补充资料。");
   await phone.getByRole("button", { name: "保存执行结果" }).click();
@@ -219,7 +249,7 @@ try {
   await phone.screenshot({ path: "verification/mobile-detail.png" });
   await closeDialog(phone);
   await phone.reload({ waitUntil: "networkidle" });
-  await expect(phone.locator(".column-blocked").getByText("手机端-Member任务", { exact: true })).toBeVisible();
+  await expect(phone.locator(".column-blocked").getByText("手机端-Master任务", { exact: true })).toBeVisible();
   const stillNoOverflow = await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   if (!stillNoOverflow) throw new Error("手机任务操作后出现整页横向滚动");
   checks.push("390px 手机登录、新建、agent 状态修改、刷新持久化；无整页横向滚动");

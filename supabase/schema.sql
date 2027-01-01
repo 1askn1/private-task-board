@@ -3,8 +3,8 @@ create extension if not exists pgcrypto;
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
-  username text not null unique check (username in ('owner', 'agent', 'member')),
-  role text not null check (role in ('owner', 'agent', 'member')),
+  username text not null unique check (username in ('owner', 'master', 'agent')),
+  role text not null check (role in ('owner', 'master', 'agent')),
   created_at timestamptz not null default now()
 );
 
@@ -60,7 +60,10 @@ create table if not exists public.settings (
   budget numeric(12,2) not null default 0 check (budget >= 0),
   agent_settings jsonb not null default '{"instructions":"只认领信息完整且无需人工确认的任务；完成前必须填写真实交付结果。","auto_claim":false}'::jsonb,
   updated_by uuid references public.profiles(id),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  site_disabled boolean not null default false,
+  disabled_by uuid references public.profiles(id),
+  disabled_at timestamptz
 );
 
 create index if not exists tasks_status_idx on public.tasks(status) where archived_at is null;
@@ -91,7 +94,45 @@ as $$
   select coalesce(public.current_role() = 'owner', false);
 $$;
 
--- 在 RLS 之外再限制不同角色可修改的列，避免 agent/member 构造任意更新请求。
+create or replace function public.site_is_disabled()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce((select site_disabled from public.settings where id = 1), false);
+$$;
+
+-- owner / agent 可紧急禁用；只有 owner 可恢复。RPC 不向 agent 开放其他设置。
+create or replace function public.set_site_disabled(disabled boolean)
+returns public.settings
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  actor_role text;
+  result public.settings;
+begin
+  actor_role := public.current_role();
+  if actor_role not in ('owner', 'agent') or (not disabled and actor_role <> 'owner') then
+    raise exception '没有修改网站启用状态的权限';
+  end if;
+  update public.settings set
+    site_disabled = disabled,
+    disabled_by = case when disabled then auth.uid() else null end,
+    disabled_at = case when disabled then now() else null end,
+    updated_by = auth.uid(),
+    updated_at = now()
+  where id = 1
+  returning * into result;
+  if result.id is null then raise exception '网站设置尚未初始化'; end if;
+  return result;
+end;
+$$;
+
+-- 在 RLS 之外再限制不同角色可修改的列，避免 agent/master 构造任意更新请求。
 create or replace function public.guard_task_update()
 returns trigger
 language plpgsql
@@ -99,6 +140,9 @@ security invoker
 set search_path = ''
 as $$
 begin
+  if not public.is_owner() and new.id is distinct from old.id then
+    raise exception '不能修改任务 ID';
+  end if;
   if public.current_role() = 'agent' then
     if old.assignee_id is not null and old.assignee_id is distinct from auth.uid() then
       raise exception '只能更新自己已认领的任务';
@@ -115,21 +159,38 @@ begin
       or new.archived_at is distinct from old.archived_at then
       raise exception 'agent 只能更新执行字段';
     end if;
-  elsif public.current_role() = 'member' then
-    if old.creator_id is distinct from auth.uid() then
-      raise exception '只能编辑自己创建的任务';
-    end if;
-    if new.status is distinct from old.status
-      or new.assignee_id is distinct from old.assignee_id
+  elsif public.current_role() = 'master' then
+    if old.creator_id = auth.uid() then
+      if new.status is distinct from old.status
+        or new.assignee_id is distinct from old.assignee_id
+        or new.creator_id is distinct from old.creator_id
+        or new.created_at is distinct from old.created_at
+        or new.started_at is distinct from old.started_at
+        or new.completed_at is distinct from old.completed_at
+        or new.result is distinct from old.result
+        or new.delivery_url is distinct from old.delivery_url
+        or new.blocked_reason is distinct from old.blocked_reason
+        or new.archived_at is distinct from old.archived_at then
+        raise exception 'master 只能编辑自己任务的基本字段';
+      end if;
+    elsif new.id is distinct from old.id
+      or new.title is distinct from old.title
+      or new.details is distinct from old.details
+      or new.status is distinct from old.status
+      or new.due_at is distinct from old.due_at
+      or new.estimated_cost is distinct from old.estimated_cost
+      or new.deliverable_type is distinct from old.deliverable_type
       or new.creator_id is distinct from old.creator_id
+      or new.assignee_id is distinct from old.assignee_id
       or new.created_at is distinct from old.created_at
       or new.started_at is distinct from old.started_at
       or new.completed_at is distinct from old.completed_at
       or new.result is distinct from old.result
       or new.delivery_url is distinct from old.delivery_url
       or new.blocked_reason is distinct from old.blocked_reason
+      or new.needs_confirmation is distinct from old.needs_confirmation
       or new.archived_at is distinct from old.archived_at then
-      raise exception 'member 只能编辑自己任务的基本字段';
+      raise exception 'master 对他人任务只能调整优先级';
     end if;
   elsif not public.is_owner() then
     raise exception '没有修改任务的权限';
@@ -169,7 +230,16 @@ begin
     );
   else
     insert into public.task_events(task_id, actor_id, action, from_status, to_status, note)
-    values (new.id, auth.uid(), case when new.archived_at is distinct from old.archived_at then '更新归档' else '更新任务' end, old.status, new.status, null);
+    values (
+      new.id, auth.uid(),
+      case
+        when new.archived_at is distinct from old.archived_at then '更新归档'
+        when new.priority is distinct from old.priority then '调整优先级'
+        else '更新任务'
+      end,
+      old.status, new.status,
+      case when new.priority is distinct from old.priority then old.priority || ' → ' || new.priority else null end
+    );
   end if;
   return new;
 end;
@@ -208,15 +278,18 @@ alter table public.task_events enable row level security;
 alter table public.settings enable row level security;
 
 drop policy if exists profiles_select on public.profiles;
-create policy profiles_select on public.profiles for select to authenticated using (true);
+create policy profiles_select on public.profiles for select to authenticated
+using (public.is_owner() or not public.site_is_disabled() or id = (select auth.uid()));
 
 drop policy if exists tasks_select on public.tasks;
-create policy tasks_select on public.tasks for select to authenticated using (true);
+create policy tasks_select on public.tasks for select to authenticated
+using (public.is_owner() or not public.site_is_disabled());
 
 drop policy if exists tasks_insert on public.tasks;
 create policy tasks_insert on public.tasks for insert to authenticated
 with check (
-  public.current_role() in ('owner', 'member')
+  not public.site_is_disabled()
+  and public.current_role() in ('owner', 'master')
   and creator_id = (select auth.uid())
   and status = 'pending'
   and assignee_id is null
@@ -231,30 +304,43 @@ drop policy if exists tasks_update on public.tasks;
 create policy tasks_update on public.tasks for update to authenticated
 using (
   public.is_owner()
-  or (public.current_role() = 'member' and creator_id = (select auth.uid()))
-  or (public.current_role() = 'agent' and (assignee_id = (select auth.uid()) or (assignee_id is null and status = 'pending')))
+  or (
+    not public.site_is_disabled()
+    and (
+      public.current_role() = 'master'
+      or (public.current_role() = 'agent' and (assignee_id = (select auth.uid()) or (assignee_id is null and status = 'pending')))
+    )
+  )
 )
 with check (
   public.is_owner()
-  or (public.current_role() = 'member' and creator_id = (select auth.uid()))
-  or (public.current_role() = 'agent' and assignee_id = (select auth.uid()))
+  or (
+    not public.site_is_disabled()
+    and (
+      public.current_role() = 'master'
+      or (public.current_role() = 'agent' and assignee_id = (select auth.uid()))
+    )
+  )
 );
 
 drop policy if exists tasks_delete on public.tasks;
 create policy tasks_delete on public.tasks for delete to authenticated using (public.is_owner());
 
 drop policy if exists comments_select on public.comments;
-create policy comments_select on public.comments for select to authenticated using (true);
+create policy comments_select on public.comments for select to authenticated
+using (public.is_owner() or not public.site_is_disabled());
 
 drop policy if exists comments_insert on public.comments;
 create policy comments_insert on public.comments for insert to authenticated
 with check (
-  author_id = (select auth.uid())
+  not public.site_is_disabled()
+  and author_id = (select auth.uid())
   and (kind = 'comment' or (kind = 'progress' and public.current_role() in ('owner', 'agent')))
 );
 
 drop policy if exists events_select on public.task_events;
-create policy events_select on public.task_events for select to authenticated using (true);
+create policy events_select on public.task_events for select to authenticated
+using (public.is_owner() or not public.site_is_disabled());
 
 drop policy if exists settings_select on public.settings;
 create policy settings_select on public.settings for select to authenticated using (true);
@@ -274,5 +360,7 @@ grant select, update on table public.settings to authenticated;
 grant all on table public.profiles, public.tasks, public.comments, public.task_events, public.settings to service_role;
 revoke all on function public.record_task_event() from public;
 revoke all on function public.record_comment_event() from public;
+revoke all on function public.set_site_disabled(boolean) from public, anon;
+grant execute on function public.set_site_disabled(boolean) to authenticated;
 
 insert into public.settings(id, budget) values (1, 0) on conflict (id) do nothing;

@@ -24,10 +24,10 @@ if (phase === "config") {
   }
   await walk(out);
   if (!files.some((file) => file.endsWith(`${path.sep}index.html`))) throw new Error("out/index.html 不存在");
-  const privateValues = ["SUPABASE_SERVICE_ROLE_KEY", "OWNER_PASSWORD", "AGENT_PASSWORD", "MEMBER_PASSWORD"]
+  const privateValues = ["SUPABASE_SERVICE_ROLE_KEY", "OWNER_PASSWORD", "AGENT_PASSWORD", "MASTER_PASSWORD"]
     .map((name) => process.env[name])
     .filter((value) => value && value.length >= 6);
-  const forbiddenNames = ["SUPABASE_SERVICE_ROLE_KEY", "OWNER_PASSWORD", "AGENT_PASSWORD", "MEMBER_PASSWORD"];
+  const forbiddenNames = ["SUPABASE_SERVICE_ROLE_KEY", "OWNER_PASSWORD", "AGENT_PASSWORD", "MASTER_PASSWORD"];
   for (const file of files) {
     if (!/\.(html|js|css|json|txt|map)$/.test(file)) continue;
     const content = await readFile(file, "utf8");

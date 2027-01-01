@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "test:e2e": "node tests/e2e.mjs",
-    "bootstrap:users": "node scripts/bootstrap-users.mjs"
+    "bootstrap:users": "node scripts/bootstrap-users.mjs",
+    "migrate:master": "node scripts/migrate-master-account.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

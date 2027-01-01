@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { closestCorners, DndContext, DragEndEvent, DragOverlay, DragStartEvent, KeyboardSensor, PointerSensor, TouchSensor, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
-import { Archive, ArrowDownUp, CheckCircle2, ChevronDown, CircleAlert, ClipboardCheck, Filter, LayoutDashboard, ListFilter, LogOut, Plus, RefreshCw, Search, Settings2, Sparkles, WalletCards } from "lucide-react";
+import { Archive, ArrowDownUp, CheckCircle2, ChevronDown, CircleAlert, ClipboardCheck, Filter, LayoutDashboard, ListFilter, LogOut, Plus, RefreshCw, Search, Settings2, ShieldAlert, Sparkles, WalletCards } from "lucide-react";
 import { getProvider, readableError } from "@/lib/provider";
 import { isMockMode } from "@/lib/supabase";
 import { PRIORITY_LABELS, selectNextTask, STATUS_LABELS, STATUS_ORDER } from "@/lib/task-utils";
@@ -13,6 +13,7 @@ import { TaskForm } from "./task-form";
 import { TaskDetails } from "./task-details";
 import { SettingsDialog } from "./settings-dialog";
 import { TaskCard } from "./task-card";
+import { SiteDisabled } from "./site-disabled";
 
 const provider = getProvider();
 type SortMode = "priority" | "due" | "created";
@@ -105,7 +106,8 @@ export function BoardApp() {
   }
 
   async function updateTask(id: string, patch: Partial<Task>) {
-    await perform(() => provider.updateTask(id, patch), "任务状态和执行信息已保存。");
+    const priorityOnly = Object.keys(patch).length === 1 && "priority" in patch;
+    await perform(() => provider.updateTask(id, patch), priorityOnly ? "任务优先级已更新。" : "任务状态和执行信息已保存。");
   }
 
   async function claimTask(id: string) {
@@ -126,6 +128,22 @@ export function BoardApp() {
       await perform(() => provider.saveSettings(patch), "预算和 agent 设置已保存。");
       setSettingsOpen(false);
     } catch { /* 保留弹窗以便修正。 */ }
+  }
+
+  async function setSiteDisabled(disabled: boolean) {
+    try {
+      await perform(() => provider.setSiteDisabled(disabled), disabled ? "网站已紧急禁用，只有 owner 可以恢复。" : "网站已恢复，各角色权限已重新生效。");
+      setSettingsOpen(false);
+      setSelectedId(null);
+      setFormTask(null);
+    } catch { /* 保留当前状态并显示真实错误。 */ }
+  }
+
+  async function rotateOwnerPassword(currentPassword: string, newPassword: string) {
+    setBusy(true);
+    try { await provider.rotateOwnerPassword(currentPassword, newPassword); }
+    catch (error) { setToast({ message: readableError(error), tone: "error" }); throw error; }
+    finally { setBusy(false); }
   }
 
   function checkBoard() {
@@ -191,10 +209,13 @@ export function BoardApp() {
 
   if (loading) return <LoadingScreen />;
   if (!session || !snapshot) return <><LoginScreen isDemo={isMockMode} onLogin={login} />{toast && <Toast {...toast} onClose={() => setToast(null)} />}</>;
+  if (snapshot.settings.site_disabled && session.user.role !== "owner") {
+    return <><SiteDisabled session={session} settings={snapshot.settings} busy={busy} onRefresh={() => refresh(false)} onLogout={logout} />{toast && <Toast {...toast} onClose={() => setToast(null)} />}</>;
+  }
 
   const activeTasks = snapshot.tasks.filter((task) => !task.archived_at);
   const columns = statusFilter === "all" ? STATUS_ORDER : [statusFilter];
-  const canCreate = session.user.role === "owner" || session.user.role === "member";
+  const canCreate = session.user.role === "owner" || session.user.role === "master";
 
   return (
     <div className="app-shell">
@@ -202,8 +223,8 @@ export function BoardApp() {
         <div className="header-brand"><span className="brand-mark">F</span><div><strong>Flowboard</strong><span>私人任务看板</span></div>{isMockMode && <span className="demo-badge">本地演示</span>}</div>
         <div className="header-actions">
           <div className="budget-chip" title="owner 手动设置的本轮预算，不是真实 Kimi 剩余额度"><WalletCards size={17} /><span>本轮预算</span><strong>{snapshot.settings.budget}</strong></div>
-          <div className="user-chip"><span className="avatar">{session.user.username.slice(0, 1).toUpperCase()}</span><div><strong>{session.user.username}</strong><span>{session.user.role === "owner" ? "管理员" : session.user.role === "agent" ? "任务执行者" : "普通成员"}</span></div></div>
-          {session.user.role === "owner" && <button className="icon-button header-settings" type="button" onClick={() => setSettingsOpen(true)} aria-label="工作空间设置"><Settings2 size={19} /></button>}
+          <div className="user-chip"><span className="avatar">{session.user.username.slice(0, 1).toUpperCase()}</span><div><strong>{session.user.username}</strong><span>{session.user.role === "owner" ? "最高管理员" : session.user.role === "agent" ? "任务执行者" : "优先级管理员"}</span></div></div>
+          {(session.user.role === "owner" || session.user.role === "agent") && <button className="icon-button header-settings" type="button" onClick={() => setSettingsOpen(true)} aria-label={session.user.role === "owner" ? "工作空间设置" : "网站安全控制"}>{session.user.role === "owner" ? <Settings2 size={19} /> : <ShieldAlert size={19} />}</button>}
           <button className="icon-button" type="button" onClick={logout} disabled={busy} aria-label="退出登录"><LogOut size={19} /></button>
         </div>
       </header>
@@ -217,6 +238,8 @@ export function BoardApp() {
             {canCreate && <button className="button button-primary" type="button" onClick={() => setFormTask("new")}><Plus size={18} />新建任务</button>}
           </div>
         </section>
+
+        {snapshot.settings.site_disabled && <section className="owner-disabled-banner" role="alert"><ShieldAlert size={20} /><div><strong>网站当前处于紧急禁用状态</strong><p>master 和 agent 无法读取或修改任务；你仍可管理数据并恢复网站。</p></div><button className="button button-primary" type="button" disabled={busy} onClick={() => void setSiteDisabled(false)}>恢复网站</button></section>}
 
         <section className="stats-row" aria-label="任务统计">
           <div><span className="stat-icon stat-total"><LayoutDashboard size={18} /></span><p>全部任务<strong>{activeTasks.length}</strong></p></div>
@@ -246,7 +269,7 @@ export function BoardApp() {
 
       {selectedTask && <TaskDetails key={selectedTask.id} task={selectedTask} snapshot={snapshot} session={session} busy={busy} onClose={() => setSelectedId(null)} onEdit={() => setFormTask(selectedTask)} onUpdate={updateTask} onClaim={claimTask} onComment={addComment} onDelete={deleteTask} />}
       {formTask && <TaskForm task={formTask === "new" ? undefined : formTask} busy={busy} onClose={() => setFormTask(null)} onSubmit={submitTask} />}
-      {settingsOpen && <SettingsDialog settings={snapshot.settings} busy={busy} onClose={() => setSettingsOpen(false)} onSave={saveSettings} />}
+      {settingsOpen && <SettingsDialog role={session.user.role} settings={snapshot.settings} busy={busy} onClose={() => setSettingsOpen(false)} onSave={saveSettings} onSetSiteDisabled={setSiteDisabled} onRotateOwnerPassword={rotateOwnerPassword} />}
       {toast && <Toast {...toast} onClose={() => setToast(null)} />}
     </div>
   );

@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 
-const required = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "OWNER_PASSWORD", "AGENT_PASSWORD", "MEMBER_PASSWORD"];
+const required = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "OWNER_PASSWORD", "AGENT_PASSWORD", "MASTER_PASSWORD"];
 const missing = required.filter((name) => !process.env[name]);
 if (missing.length) {
   console.error(`缺少本地环境变量：${missing.join(", ")}`);
@@ -10,7 +10,7 @@ if (missing.length) {
 const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
-const accounts = ["owner", "agent", "member"];
+const accounts = ["owner", "master", "agent"];
 
 async function findExisting(email) {
   let page = 1;

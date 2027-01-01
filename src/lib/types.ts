@@ -1,4 +1,4 @@
-export type Role = "owner" | "agent" | "member";
+export type Role = "owner" | "master" | "agent";
 export type Status = "pending" | "in_progress" | "blocked" | "done";
 export type Priority = "high" | "medium" | "low";
 
@@ -73,6 +73,9 @@ export interface BoardSettings {
   };
   updated_by: string | null;
   updated_at: string;
+  site_disabled: boolean;
+  disabled_by: string | null;
+  disabled_at: string | null;
 }
 
 export interface BoardSnapshot {
@@ -95,4 +98,6 @@ export interface DataProvider {
   deleteTask(id: string): Promise<void>;
   addComment(taskId: string, body: string, kind: Comment["kind"]): Promise<Comment>;
   saveSettings(patch: Pick<BoardSettings, "budget" | "agent_settings">): Promise<BoardSettings>;
+  setSiteDisabled(disabled: boolean): Promise<BoardSettings>;
+  rotateOwnerPassword(currentPassword: string, newPassword: string): Promise<void>;
 }

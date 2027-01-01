@@ -10,12 +10,12 @@ import type {
   TaskInput,
 } from "./types";
 
-const DATA_KEY = "private-task-board.demo.data.v1";
-const SESSION_KEY = "private-task-board.demo.session.v1";
+const DATA_KEY = "private-task-board.demo.data.v2";
+const SESSION_KEY = "private-task-board.demo.session.v2";
 const profiles: Profile[] = [
   { id: "demo-owner", username: "owner", role: "owner" },
   { id: "demo-agent", username: "agent", role: "agent" },
-  { id: "demo-member", username: "member", role: "member" },
+  { id: "demo-master", username: "master", role: "master" },
 ];
 
 function isoOffset(days: number, hours = 0): string {
@@ -35,7 +35,7 @@ function seed(): BoardSnapshot {
     {
       id: "demo-task-2", title: "检查移动端新建任务流程", details: "在手机尺寸下验证登录、新建任务、编辑和状态修改，记录实际结果。",
       priority: "medium", status: "in_progress", due_at: isoOffset(2), estimated_cost: 18,
-      deliverable_type: "验收记录", creator_id: "demo-member", assignee_id: "demo-agent", created_at: isoOffset(-1),
+      deliverable_type: "验收记录", creator_id: "demo-master", assignee_id: "demo-agent", created_at: isoOffset(-1),
       started_at: isoOffset(0, -2), completed_at: null, result: null, delivery_url: null, blocked_reason: null,
       needs_confirmation: false, archived_at: null,
     },
@@ -59,13 +59,13 @@ function seed(): BoardSnapshot {
     profiles,
     comments: [
       { id: "demo-comment-1", task_id: "demo-task-2", author_id: "demo-agent", body: "已完成桌面流程，正在核对窄屏表单与拖动替代操作。", kind: "progress", created_at: isoOffset(0, -1) },
-      { id: "demo-comment-2", task_id: "demo-task-1", author_id: "demo-member", body: "摘要中请单独列出仍需人工决定的事项。", kind: "comment", created_at: isoOffset(0, -3) },
+      { id: "demo-comment-2", task_id: "demo-task-1", author_id: "demo-master", body: "摘要中请单独列出仍需人工决定的事项。", kind: "comment", created_at: isoOffset(0, -3) },
     ],
     events: tasks.map((task, index) => ({
       id: `demo-event-${index}`, task_id: task.id, actor_id: task.creator_id, action: "创建任务",
       from_status: null, to_status: task.status, note: null, created_at: task.created_at,
     })),
-    settings: { id: 1, budget: 40, agent_settings: { instructions: "只认领信息完整且无需人工确认的任务；完成前必须填写真实交付结果。", auto_claim: false }, updated_by: "demo-owner", updated_at: created },
+    settings: { id: 1, budget: 40, agent_settings: { instructions: "只认领信息完整且无需人工确认的任务；完成前必须填写真实交付结果。", auto_claim: false }, updated_by: "demo-owner", updated_at: created, site_disabled: false, disabled_by: null, disabled_at: null },
   };
 }
 
@@ -94,6 +94,10 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
+function assertSiteWritable(data: BoardSnapshot, user: Profile) {
+  assert(!data.settings.site_disabled || user.role === "owner", "网站已禁用，只有 owner 可以恢复或继续管理。");
+}
+
 function addEvent(data: BoardSnapshot, task: Task, actorId: string, action: string, from: Task["status"] | null, note?: string) {
   const event: TaskEvent = {
     id: crypto.randomUUID(), task_id: task.id, actor_id: actorId, action,
@@ -110,7 +114,7 @@ export const mockProvider: DataProvider = {
   onAuthChange() { return () => undefined; },
   async signIn(username, password) {
     const user = profiles.find((profile) => profile.username === username.trim().toLowerCase());
-    assert(user, "本地演示仅支持 owner、agent、member 三个身份。");
+    assert(user, "本地演示仅支持 owner、agent、master 三个身份。");
     assert(password.length > 0, "请输入任意非空演示密码。");
     localStorage.setItem(SESSION_KEY, JSON.stringify(user));
     readData();
@@ -118,13 +122,18 @@ export const mockProvider: DataProvider = {
   },
   async signOut() { localStorage.removeItem(SESSION_KEY); },
   async load() {
-    session();
-    return structuredClone(readData());
+    const { user } = session();
+    const data = readData();
+    if (data.settings.site_disabled && user.role !== "owner") {
+      return structuredClone({ ...data, tasks: [], profiles: [user], comments: [], events: [] });
+    }
+    return structuredClone(data);
   },
   async createTask(input: TaskInput) {
     const { user } = session();
     assert(user.role !== "agent", "agent 不能发布任务。");
     const data = readData();
+    assertSiteWritable(data, user);
     const task: Task = {
       id: crypto.randomUUID(), ...input, title: input.title.trim(), details: input.details.trim(),
       deliverable_type: input.deliverable_type.trim(), due_at: input.due_at ? new Date(input.due_at).toISOString() : null,
@@ -139,13 +148,15 @@ export const mockProvider: DataProvider = {
   async updateTask(id, patch) {
     const { user } = session();
     const data = readData();
+    assertSiteWritable(data, user);
     const task = data.tasks.find((item) => item.id === id);
     assert(task, "任务不存在或已被移除。");
-    const allowedForMember = ["title", "details", "priority", "due_at", "estimated_cost", "deliverable_type", "needs_confirmation"];
+    const allowedForMaster = ["title", "details", "priority", "due_at", "estimated_cost", "deliverable_type", "needs_confirmation"];
     const allowedForAgent = ["status", "result", "delivery_url", "blocked_reason", "started_at", "completed_at"];
-    if (user.role === "member") {
-      assert(task.creator_id === user.id, "只能编辑自己创建的任务。");
-      assert(Object.keys(patch).every((key) => allowedForMember.includes(key)), "没有修改这些字段的权限。");
+    if (user.role === "master") {
+      const keys = Object.keys(patch);
+      if (task.creator_id === user.id) assert(keys.every((key) => allowedForMaster.includes(key)), "没有修改这些字段的权限。");
+      else assert(keys.length > 0 && keys.every((key) => key === "priority"), "master 对他人任务只能修改优先级。");
     }
     if (user.role === "agent") {
       assert(task.assignee_id === user.id, "请先认领任务，再更新执行状态。");
@@ -171,6 +182,7 @@ export const mockProvider: DataProvider = {
     const { user } = session();
     assert(user.role === "agent", "只有 agent 可以认领任务。");
     const data = readData();
+    assertSiteWritable(data, user);
     const task = data.tasks.find((item) => item.id === id);
     assert(task && task.status === "pending" && !task.assignee_id, "任务已被认领或状态已变化，请刷新看板。");
     const from = task.status;
@@ -185,6 +197,7 @@ export const mockProvider: DataProvider = {
     const { user } = session();
     assert(user.role === "owner", "只有 owner 可以删除任务。");
     const data = readData();
+    assertSiteWritable(data, user);
     assert(data.tasks.some((task) => task.id === id), "任务不存在。");
     data.tasks = data.tasks.filter((task) => task.id !== id);
     data.comments = data.comments.filter((comment) => comment.task_id !== id);
@@ -194,6 +207,7 @@ export const mockProvider: DataProvider = {
   async addComment(taskId, body, kind) {
     const { user } = session();
     const data = readData();
+    assertSiteWritable(data, user);
     assert(data.tasks.some((task) => task.id === taskId), "任务不存在。");
     assert(body.trim(), "内容不能为空。");
     const comment: Comment = { id: crypto.randomUUID(), task_id: taskId, author_id: user.id, body: body.trim(), kind, created_at: new Date().toISOString() };
@@ -209,5 +223,28 @@ export const mockProvider: DataProvider = {
     data.settings = { ...data.settings, ...patch, updated_by: user.id, updated_at: new Date().toISOString() };
     writeData(data);
     return structuredClone(data.settings);
+  },
+  async setSiteDisabled(disabled) {
+    const { user } = session();
+    assert(user.role === "owner" || user.role === "agent", "只有 owner 或 agent 可以禁用网站。");
+    assert(disabled || user.role === "owner", "只有 owner 可以恢复网站。");
+    const data = readData();
+    data.settings = {
+      ...data.settings,
+      site_disabled: disabled,
+      disabled_by: disabled ? user.id : null,
+      disabled_at: disabled ? new Date().toISOString() : null,
+      updated_by: user.id,
+      updated_at: new Date().toISOString(),
+    };
+    writeData(data);
+    return structuredClone(data.settings);
+  },
+  async rotateOwnerPassword(currentPassword, newPassword) {
+    const { user } = session();
+    assert(user.role === "owner" && user.username === "owner", "只有 owner 本人可以轮换 owner 密码。");
+    assert(currentPassword.length > 0, "请输入当前密码。");
+    assert(newPassword.length >= 12, "新密码至少需要 12 个字符。");
+    assert(currentPassword !== newPassword, "新密码不能与当前密码相同。");
   },
 };

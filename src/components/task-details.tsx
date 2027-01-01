@@ -27,7 +27,8 @@ export function TaskDetails({ task, snapshot, session, busy, onClose, onEdit, on
   const [tab, setTab] = useState<"work" | "history">("work");
   const [error, setError] = useState("");
   const role = session.user.role;
-  const canEdit = role === "owner" || (role === "member" && task.creator_id === session.user.id);
+  const canEdit = role === "owner" || (role === "master" && task.creator_id === session.user.id);
+  const canPrioritize = (role === "owner" || role === "master") && !task.archived_at;
   const canExecute = role === "owner" || (role === "agent" && task.assignee_id === session.user.id);
   const canClaim = role === "agent" && task.status === "pending" && !task.assignee_id;
   const profiles = new Map(snapshot.profiles.map((profile) => [profile.id, profile.username]));
@@ -80,6 +81,7 @@ export function TaskDetails({ task, snapshot, session, busy, onClose, onEdit, on
       <div className="detail-body">
         {tab === "work" ? <>
           <section className="detail-section"><h3>详细要求</h3><p className="task-description">{task.details}</p></section>
+          {canPrioritize && <section className="priority-control"><label className="field-label" htmlFor="detail-priority">任务优先级{role === "master" && task.creator_id !== session.user.id ? "（master 可调整）" : ""}</label><select id="detail-priority" aria-label="调整任务优先级" value={task.priority} disabled={busy} onChange={(event) => void onUpdate(task.id, { priority: event.target.value as Task["priority"] }).catch(() => undefined)}><option value="high">高优先级</option><option value="medium">中优先级</option><option value="low">低优先级</option></select></section>}
           <section className="facts-grid">
             <div><UserRound size={16} /><span>发布人</span><strong>{profiles.get(task.creator_id) ?? "未知"}</strong></div>
             <div><UserRound size={16} /><span>执行人</span><strong>{task.assignee_id ? profiles.get(task.assignee_id) ?? "未知" : "待认领"}</strong></div>
@@ -109,7 +111,7 @@ export function TaskDetails({ task, snapshot, session, busy, onClose, onEdit, on
             <div className="section-heading"><h3><MessageSquare size={17} />评论与进度 <span className="count-badge">{comments.length}</span></h3></div>
             <div className="comment-list">{comments.length ? comments.map((item) => <article className="comment" key={item.id}><div className="avatar">{(profiles.get(item.author_id) ?? "?").slice(0, 1).toUpperCase()}</div><div><p><strong>{profiles.get(item.author_id) ?? "未知"}</strong><span className={item.kind === "progress" ? "progress-label" : ""}>{item.kind === "progress" ? "进度" : "评论"}</span><time>{formatDate(item.created_at, true)}</time></p><p>{item.body}</p></div></article>) : <p className="empty-copy">还没有评论，补充第一条信息吧。</p>}</div>
             <form className="comment-form" onSubmit={submitComment}>
-              <div className="comment-kind"><button type="button" className={commentKind === "comment" ? "active" : ""} onClick={() => setCommentKind("comment")}>评论</button>{role !== "member" && <button type="button" className={commentKind === "progress" ? "active" : ""} onClick={() => setCommentKind("progress")}>进度说明</button>}</div>
+              <div className="comment-kind"><button type="button" className={commentKind === "comment" ? "active" : ""} onClick={() => setCommentKind("comment")}>评论</button>{role !== "master" && <button type="button" className={commentKind === "progress" ? "active" : ""} onClick={() => setCommentKind("progress")}>进度说明</button>}</div>
               <textarea aria-label="评论内容" value={comment} onChange={(event) => setComment(event.target.value)} placeholder={commentKind === "progress" ? "记录当前进展和下一步…" : "补充要求或留下评论…"} rows={2} />
               <button className="button button-secondary" type="submit" disabled={busy || !comment.trim()}><Send size={15} />发送</button>
             </form>

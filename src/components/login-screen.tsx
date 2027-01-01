@@ -42,7 +42,7 @@ export function LoginScreen({ isDemo, onLogin }: { isDemo: boolean; onLogin: (us
           <p className="eyebrow">WELCOME BACK</p>
           <h2>登录任务看板</h2>
           <p className="muted">使用分配给你的账户继续</p>
-          {isDemo && <div className="demo-notice"><Users size={17} /><span>本地演示模式：选择 owner、agent 或 member，输入任意非空密码。此模式不验证真实身份。</span></div>}
+          {isDemo && <div className="demo-notice"><Users size={17} /><span>本地演示模式：选择 owner、master 或 agent，输入任意非空密码。此模式不验证真实身份。</span></div>}
           <label className="field-label" htmlFor="username">用户名</label>
           <input id="username" name="username" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} placeholder="输入用户名" required autoFocus />
           <label className="field-label" htmlFor="password">密码</label>
